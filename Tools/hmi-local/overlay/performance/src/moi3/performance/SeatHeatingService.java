@@ -15,6 +15,7 @@ import java.util.Map;
  *   vehicleinformation/vehicleData.keyState                 ignition
  *   vehicleinformation/environments.outsideTemperature      outside temperature
  *   hvac/rows, zones, seats.seatHeatingLevel                seat heating level per front seat
+ *   seating/seats.seatbeltBuckleState                       belt buckle of the front passenger
  * Blocking calls: only from the worker thread.
  */
 final class SeatHeatingService {
@@ -135,6 +136,30 @@ final class SeatHeatingService {
         }
         unsupported = r[0] == null && r[1] == null && described == 2 && problem.equals("no seat heating level");
         return r;
+    }
+
+    /**
+     * Belt buckle of the right front seat, the one seats() returns second: 1 locked, 0 unlocked, -1 not readable.
+     * Names as in the RSI data of the ICAS3 units; a car without this service or with other values stays at -1.
+     */
+    int passengerBelt() {
+        for (Object o : list(get("/seating/seats/?$expand=1"))) {
+            Map<?, ?> seat = first(o);
+            if (seat == null || !"right".equals(seat.get("location")) || !String.valueOf(seat.get("name")).startsWith("row1")) {
+                continue;
+            }
+            Map<?, ?> buckle = resolve(seat.get("seatbeltBuckleState"), "/seating/switchIndications/");
+            Object value = buckle == null || restriction(buckle) != null ? null : buckle.get("switchValue");
+            if ("locked".equals(value) || "unlocked".equals(value)) {
+                return "locked".equals(value) ? 1 : 0;
+            }
+            problem = "seatbeltBuckleState " + buckle;
+            return -1;
+        }
+        if (problem.isEmpty()) {
+            problem = "no right front seat in seating";
+        }
+        return -1;
     }
 
     /** Fresh state of one seat, null if it does not answer. */

@@ -4,7 +4,8 @@ package moi3.performance;
  * The decision, free of threads and clocks (tests drive step() directly).
  *
  * Once per ignition cycle: ignition on -> outside temperature seen twice and cold enough -> every chosen front seat whose
- * heating is certainly off gets the chosen level. Afterwards nothing is touched until the ignition was off again, so the
+ * heating is certainly off gets the chosen level. A passenger seat set to "when belted" waits for the belt until the
+ * window ends. Afterwards nothing is touched until the ignition was off again, so the
  * driver's own setting always wins. Anything unclear (no temperature, state not readable, seat locked) = do nothing.
  */
 final class SeatHeatingAutomatic {
@@ -56,7 +57,7 @@ final class SeatHeatingAutomatic {
     private final SeatHeatingService rsi;
     private final Host host;
     private int phase = WAIT, offSeen, failures;
-    private boolean firstStart = true, wasOn;
+    private boolean firstStart = true, wasOn, cold;
     private long since, markedAt, lastMono, lastWall;
     private double lastTemp = Double.NaN;
     private final SeatHeatingService.Seat[] base = new SeatHeatingService.Seat[2];
@@ -70,6 +71,8 @@ final class SeatHeatingAutomatic {
     volatile Outcome result = new Outcome("seat.result.waiting", null);
     volatile double temp = Double.NaN;
     volatile SeatHeatingService.Seat driver, passenger;
+    /** front passenger belt as last read: 1 locked, 0 unlocked, -1 not readable */
+    volatile int belt = -1;
 
     SeatHeatingAutomatic(SeatHeatingService rsi, Host host) {
         this.rsi = rsi;
@@ -86,8 +89,12 @@ final class SeatHeatingAutomatic {
         SeatHeatingService.Seat[] s = rsi.seats();
         driver = s[0];
         passenger = s[1];
+        String p2 = rsi.problem;
+        rsi.problem = "";
+        belt = rsi.passengerBelt();
         String seen = "ignition=" + ign + " outside=" + t + " driver=" + s[0] + " passenger=" + s[1]
-                + (rsi.factoryAuto ? " factory-automatic=yes" : "") + (p1.isEmpty() && rsi.problem.isEmpty() ? "" : " problem=" + p1 + " / " + rsi.problem);
+                + " passengerBelt=" + belt + (belt < 0 ? " (" + rsi.problem + ")" : "")
+                + (rsi.factoryAuto ? " factory-automatic=yes" : "") + (p1.isEmpty() && p2.isEmpty() ? "" : " problem=" + p1 + " / " + p2);
         if (!seen.equals(lastLook)) {
             lastLook = seen;
             host.log(seen);
@@ -155,14 +162,15 @@ final class SeatHeatingAutomatic {
             phase = CHECK;
             since = mono;
             lastTemp = Double.NaN;
+            cold = false;
             for (int i = 0; i < 2; i++) {
                 base[i] = null;
-                settled[i] = i == 1 && !c.passenger;
+                settled[i] = i == 1 && c.passenger == SeatHeatingPreferences.PASSENGER_NEVER;
                 verify[i] = null;
                 did[i] = null;
             }
             result = new Outcome("seat.result.checking", null);
-            host.log("ignition on: limit " + c.limit + " °C, level " + c.level + (c.passenger ? ", both seats" : ", driver"));
+            host.log("ignition on: limit " + c.limit + " °C, level " + c.level + ", passenger " + c.passenger);
         }
         if (phase == DONE) {
             confirm();
@@ -207,6 +215,10 @@ final class SeatHeatingAutomatic {
 
     private long check(SeatHeatingPreferences c, long mono, long wall) {
         boolean late = mono - since > WINDOW;
+        confirm();
+        if (c.passenger == SeatHeatingPreferences.PASSENGER_NEVER && !settled[1]) {
+            settle(1, null);
+        }
         // the seats first: the state right after the start is what "the driver changed something" is measured against
         SeatHeatingService.Seat[] s = rsi.seats();
         for (int i = 0; i < 2; i++) {
@@ -227,7 +239,8 @@ final class SeatHeatingAutomatic {
         temp = t;
         double prev = lastTemp;
         lastTemp = t;
-        if (Double.isNaN(t) || Double.isNaN(prev) || Math.abs(t - prev) > 2) {
+        // "cold" is decided once per start: a seat still waiting for its belt is not judged by a later temperature
+        if (!cold && (Double.isNaN(t) || Double.isNaN(prev) || Math.abs(t - prev) > 2)) {
             if (Double.isNaN(t)) {
                 note(rsi.problem);
             }
@@ -237,10 +250,11 @@ final class SeatHeatingAutomatic {
             }
             return POLL_CHECK;
         }
-        if (t > c.limit) {
+        if (!cold && t > c.limit) {
             finish(new Outcome("seat.result.warm", rounded(t)), wall, mono);
             return POLL_DONE;
         }
+        cold = true;
         for (int i = 0; i < 2; i++) {
             if (settled[i]) {
                 continue;
@@ -256,7 +270,24 @@ final class SeatHeatingAutomatic {
                 }
                 continue;
             }
+            if (i == 1 && c.passenger == SeatHeatingPreferences.PASSENGER_BELTED) {
+                rsi.problem = "";
+                belt = rsi.passengerBelt();
+                if (belt < 0) {
+                    note("passenger belt not readable: " + rsi.problem);
+                }
+                if (belt != 1) {
+                    if (late) {
+                        settle(i, new Outcome(belt == 0 ? "seat.result.notBelted" : "seat.result.noBelt", null));
+                    }
+                    continue;
+                }
+            }
             heat(i, s[i], c.level, t);
+            // An HMI restart while the other seat still waits must not switch this one a second time.
+            if (settled[i]) {
+                host.mark(wall);
+            }
         }
         if (settled[0] && settled[1]) {
             finish(new Outcome("seat.result.seats", null, did[0], did[1]), wall, mono);
@@ -276,7 +307,9 @@ final class SeatHeatingAutomatic {
             host.log((i == 0 ? "left" : "right") + " seat read back: " + s);
             if (s != null && s.known && !s.on) {
                 Outcome gone = new Outcome("seat.result.offAgain", null);
-                result = new Outcome("seat.result.seats", null, i == 0 ? gone : did[0], i == 1 ? gone : did[1]);
+                if (phase == DONE) { // while a seat still waits, finish() builds the text from did[]
+                    result = new Outcome("seat.result.seats", null, i == 0 ? gone : did[0], i == 1 ? gone : did[1]);
+                }
                 did[i] = gone;
             }
         }

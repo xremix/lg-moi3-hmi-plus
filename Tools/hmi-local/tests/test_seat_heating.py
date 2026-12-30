@@ -44,6 +44,12 @@ public final class SeatHeatingProof {
                     + "{\"id\":\"z0\",\"location\":\"leftSide\",\"memberOfRow\":{\"id\":\"r1\"},\"seatClimatisationSetup\":{\"id\":\"s0\"}},{\"id\":\"z1\",\"location\":\"rightSide\",\"memberOfRow\":{\"id\":\"r1\"},\"seatClimatisationSetup\":{\"id\":\"s1\"}}]";
             else if (p.startsWith("/hvac/seats/s")) { int i = p.charAt(13) - '0'; d = "{\"id\":\"s" + i + "\",\"seatHeatingLevel\":" + vc(i) + "}"; }
             else if (p.startsWith("/hvac/valueControls/lv")) { if (beforeSingleRead != null) { beforeSingleRead.run(); beforeSingleRead = null; } d = vc(p.charAt(22) - '0'); }
+            else if (belt >= 0 && p.startsWith("/seating/seats")) d = "[{\"id\":\"b0\",\"name\":\"row1Left\",\"location\":\"left\",\"seatbeltBuckleState\":{\"id\":\"si0\",\"uri\":\"/seating/switchIndications/si0\"}},"
+                    + "{\"id\":\"b2\",\"name\":\"row2Right\",\"location\":\"right\",\"seatbeltBuckleState\":{\"id\":\"si0\",\"uri\":\"/seating/switchIndications/si0\"}},"
+                    + "{\"id\":\"b1\",\"name\":\"row1Right\",\"location\":\"right\",\"seatbeltBuckleState\":{\"id\":\"si1\",\"uri\":\"/seating/switchIndications/si1\"}}]";
+            // the other buckles always say the opposite, so reading the wrong seat fails the checks
+            else if (p.startsWith("/seating/switchIndications/si")) { boolean locked = p.endsWith("1") == (belt == 1);
+                d = "{\"id\":\"si\"," + (beltRestr == null ? "" : "\"restrictionReason\":{\"name\":\"" + beltRestr + "\"},") + "\"switchValue\":\"" + (belt == 2 ? "notAvailable" : locked ? "locked" : "unlocked") + "\"}"; }
             else { out.append("404 " + p); return 404; }
             out.append("{\"status\":\"ok\",\"data\":").append(d).append("}");
             return 200;
@@ -53,6 +59,7 @@ public final class SeatHeatingProof {
         public long mark() { return mark; }
         int known = -1;
         public int ignition() { return known; }
+        int belt = -1; String beltRestr;
         Car run(long ms) {
             long end = mono + ms;
             while (mono < end) { long p = e.step(c, mono, wall); p = Math.min(p, end - mono); mono += p; wall += p; }
@@ -69,19 +76,21 @@ public final class SeatHeatingProof {
     static final String L2 = "[lv0{\"currentValue\":2,\"specialState\":\"on\"}]";
 
     static SeatHeatingPreferences cfg(boolean on, int limit, int level, boolean passenger) {
-        return SeatHeatingPreferences.DEFAULT.withAutomatic(on).withLimit(limit).withLevel(level).withPassenger(passenger);
+        return SeatHeatingPreferences.DEFAULT.withAutomatic(on).withLimit(limit).withLevel(level).withPassenger(passenger ? SeatHeatingPreferences.PASSENGER_ALWAYS : SeatHeatingPreferences.PASSENGER_NEVER);
     }
 
     static void preferences(Path dir) throws Exception {
         Path file = dir.resolve("seat-heating.properties");
         SeatHeatingPreferences d = SeatHeatingPreferences.load(file);
         is("factory behaviour without a file", d, SeatHeatingPreferences.DEFAULT);
-        is("everything off by default", d.tap || d.hold || d.automatic || d.passenger, false);
-        SeatHeatingPreferences all = new SeatHeatingPreferences(true, true, 800, true, -5, 3, true);
+        is("everything off by default", d.tap || d.hold || d.automatic || d.passenger != 0, false);
+        SeatHeatingPreferences all = new SeatHeatingPreferences(true, true, 800, true, -5, 3, SeatHeatingPreferences.PASSENGER_BELTED);
         all.save(file);
         is("saved and loaded", SeatHeatingPreferences.load(file), all);
         Files.write(file, "tap=true\nlimit=7\nlevel=9\nholdMillis=1\n".getBytes("US-ASCII"));
-        is("values outside the choices", SeatHeatingPreferences.load(file), new SeatHeatingPreferences(true, false, 400, false, 8, 3, false));
+        is("values outside the choices", SeatHeatingPreferences.load(file), new SeatHeatingPreferences(true, false, 400, false, 8, 3, 0));
+        Files.write(file, "passenger=true\n".getBytes("US-ASCII"));
+        is("former on switch", SeatHeatingPreferences.load(file).passenger, SeatHeatingPreferences.PASSENGER_ALWAYS);
         Files.write(file, "tap=true\nlimit=cold\n".getBytes("US-ASCII"));
         is("broken file", SeatHeatingPreferences.load(file), SeatHeatingPreferences.DEFAULT);
         try (java.util.stream.Stream<Path> left = Files.list(dir)) { is("no temporary files left", left.count(), 1L); }
@@ -145,6 +154,21 @@ public final class SeatHeatingProof {
             k = new Car(); k.run(60000); k.sp[0] = "off"; k.wall += minutes * 60000; k.run(600000);
             is("clock change " + minutes + " min while driving: nothing", k.posts.size(), 1);
         }
+        SeatHeatingPreferences belted = cfg(true, 5, 2, false).withPassenger(SeatHeatingPreferences.PASSENGER_BELTED);
+        k = new Car(); k.c = belted; k.belt = 1; k.run(60000); is("belted: both seats", k.posts.size(), 2);
+        k = new Car(); k.c = belted; k.belt = 0; k.run(60000); is("not belted yet: driver only", k.posts, L2);
+        k.belt = 1; k.run(20000); is("buckled within the window", k.posts.size(), 2);
+        k = new Car(); k.c = belted; k.belt = 0; k.run(900000); k.belt = 1; k.run(60000); is("buckled too late", k.posts, L2);
+        is("says not belted", k.e.result, "driver seat.result.on 2, passenger seat.result.notBelted");
+        k = new Car(); k.c = belted; k.run(900000); is("belt not readable: driver only", k.posts, L2);
+        is("says not readable", k.e.result, "driver seat.result.on 2, passenger seat.result.noBelt");
+        k = new Car(); k.c = belted; k.belt = 2; k.run(900000); is("unknown belt value: driver only", k.posts + "" + k.e.belt, L2 + "-1");
+        k = new Car(); k.c = belted; k.belt = 1; k.beltRestr = "ERROR"; k.run(900000); is("belt with error: driver only", k.posts, L2);
+        k = new Car(); k.c = belted; k.belt = 0; k.run(60000); k.c = cfg(true, 5, 2, false); k.belt = 1; k.run(60000); is("switched to never while waiting", k.posts, L2);
+        k = new Car(); k.c = belted; k.belt = 0; k.run(60000); k.sp[1] = "on"; k.run(10000); k.sp[1] = "off"; k.belt = 1; k.run(60000); is("passenger on+off by hand while waiting: untouched", k.posts, L2);
+        k = new Car(); k.belt = 1; k.e.look(); is("look reads the belt", k.e.belt, 1);
+        k = new Car(); k.c = belted; k.belt = 0; k.run(60000); k.temp = 20.0; k.belt = 1; k.run(20000); is("warmer while waiting: still heated", k.posts.size(), 2);
+        k = new Car(); k.c = belted; k.belt = 0; k.run(60000); k.sp[0] = "off"; k.restart(); k.run(600000); is("HMI restart while waiting: nothing again", k.posts.size(), 1);
         System.out.println("Seat heating checks ok=" + oks + " fail=" + fails);
         System.exit(fails == 0 ? 0 : 1);
     }
