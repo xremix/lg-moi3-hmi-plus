@@ -9,7 +9,7 @@ final class SeatHeatingSettings {
     static int[] kinds(){return new int[]{TAP,HOLD,HOLD_TIME,AUTOMATIC,LIMIT,LEVEL,PASSENGER,OUTSIDE,SEATS,LAST_START};}
     static boolean owns(int kind){return kind>=TAP&&kind<=LAST_START;}
     static boolean information(int kind){return kind>=OUTSIDE&&kind<=LAST_START;}
-    static boolean isBoolean(int kind){return kind==TAP||kind==HOLD||kind==AUTOMATIC||kind==PASSENGER;}
+    static boolean isBoolean(int kind){return kind==TAP||kind==HOLD||kind==AUTOMATIC;}
     static boolean available(){return !SeatHeating.unsupported();}
 
     /** Choices that depend on a switched-off feature stay visible but cannot be changed. */
@@ -35,13 +35,12 @@ final class SeatHeatingSettings {
     }
     static boolean checked(int kind){
         SeatHeatingPreferences now=SeatHeating.preferences();
-        return kind==TAP?now.tap:kind==HOLD?now.hold:kind==AUTOMATIC?now.automatic:now.passenger;
+        return kind==TAP?now.tap:kind==HOLD?now.hold:now.automatic;
     }
     static void toggle(int kind){
         if(!enabled(kind))return;
         SeatHeatingPreferences now=SeatHeating.preferences();
-        SeatHeating.change(kind==TAP?now.withTap(!now.tap):kind==HOLD?now.withHold(!now.hold):
-                kind==AUTOMATIC?now.withAutomatic(!now.automatic):now.withPassenger(!now.passenger));
+        SeatHeating.change(kind==TAP?now.withTap(!now.tap):kind==HOLD?now.withHold(!now.hold):now.withAutomatic(!now.automatic));
     }
     static int count(int kind){
         return kind==HOLD_TIME?SeatHeatingPreferences.HOLD_MILLIS.length:kind==LIMIT?SeatHeatingPreferences.LIMITS.length:3;
@@ -49,18 +48,23 @@ final class SeatHeatingSettings {
     static int selected(int kind){
         SeatHeatingPreferences now=SeatHeating.preferences();
         if(kind==HOLD_TIME)return SeatHeatingPreferences.index(SeatHeatingPreferences.HOLD_MILLIS,now.holdMillis);
+        if(kind==PASSENGER)return now.passenger;
         return kind==LIMIT?SeatHeatingPreferences.index(SeatHeatingPreferences.LIMITS,now.limit):now.level-1;
     }
     static String option(int kind,int index){
         if(kind==HOLD_TIME)return TileText.format("scope.duration",SeatHeatingPreferences.HOLD_MILLIS[index]/1000.0);
+        if(kind==PASSENGER)return TileText.text(PASSENGER_OPTIONS[index]);
         return kind==LIMIT?TileText.format("seat.degrees",SeatHeatingPreferences.LIMITS[index]):String.valueOf(index+1);
     }
     static void select(int kind,int index){
         if(!enabled(kind)||index<0||index>=count(kind))return;
         SeatHeatingPreferences now=SeatHeating.preferences();
         SeatHeating.change(kind==HOLD_TIME?now.withHoldMillis(SeatHeatingPreferences.HOLD_MILLIS[index]):
-                kind==LIMIT?now.withLimit(SeatHeatingPreferences.LIMITS[index]):now.withLevel(index+1));
+                kind==LIMIT?now.withLimit(SeatHeatingPreferences.LIMITS[index]):
+                kind==PASSENGER?now.withPassenger(index):now.withLevel(index+1));
     }
+
+    private static final String[] PASSENGER_OPTIONS={"seat.passenger.never","seat.passenger.always","seat.passenger.belted"};
 
     private static String outside(){
         SeatHeatingAutomatic state=SeatHeating.automatic();

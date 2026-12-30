@@ -474,7 +474,7 @@ Open **System settings → HMI+ → Seat heating**. Every option is off by defau
 | Hold opens the seat window | Holding the button opens the factory seat window. **Hold time** selects 0.4, 0.6, 0.8 or 1 second. |
 | Automatic seat heating after starting | Switches the seat heating on once after the ignition is switched on, when the outside temperature is at or below **Switch on at or below**. |
 | Automatic level | Level 1, 2 or 3 for the automatic function. |
-| Include passenger seat | Also heats the front passenger seat. The driver seat is always included. |
+| Passenger seat | **Never**, **Always** or **When belted**. **When belted** waits up to five minutes for the belt; the belt signal is not connected yet, so it currently leaves the seat off. The driver seat is always included. |
 
 With only **Hold** enabled, a tap still opens the seat window as before. With only **Tap** enabled, use the climate menu to open the seat window.
 

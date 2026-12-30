@@ -127,6 +127,9 @@ final class SeatHeatingService {
                 continue;
             }
             described++;
+            if (side == 1) {
+                passengerSeat = sid;
+            }
             factoryAuto |= seat.get("seatHeatingIntelligentUsage") != null;
             r[side] = seat(resolve(seat.get("seatHeatingLevel"), "/hvac/valueControls/"));
         }
@@ -135,6 +138,26 @@ final class SeatHeatingService {
         }
         unsupported = r[0] == null && r[1] == null && described == 2 && problem.equals("no seat heating level");
         return r;
+    }
+
+    private String passengerSeat;
+
+    /**
+     * Read-only raw answers in which a passenger belt or occupancy value could appear. Compare the log belted and
+     * unbelted. Vehicle data itself is left out, it identifies the car.
+     */
+    String beltProbe() {
+        StringBuilder found = new StringBuilder();
+        String[] paths = {"/", "/vehicleinformation/", "/hvac/",
+                passengerSeat == null ? null : "/hvac/seats/" + passengerSeat};
+        for (String path : paths) {
+            if (path != null) {
+                StringBuilder out = new StringBuilder();
+                int code = http.call("GET", path, null, out);
+                found.append('\n').append(path).append(" http ").append(code).append(' ').append(cut(out.toString(), 4000));
+            }
+        }
+        return found.toString();
     }
 
     /** Fresh state of one seat, null if it does not answer. */
