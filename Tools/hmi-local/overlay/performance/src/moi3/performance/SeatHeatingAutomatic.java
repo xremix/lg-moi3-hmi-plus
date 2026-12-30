@@ -43,9 +43,6 @@ final class SeatHeatingAutomatic {
 
         /** 1 ignition on, 0 off, -1 not known here (then the vehicle service is asked) */
         int ignition();
-
-        /** 1 front passenger belted, 0 not belted, -1 not readable */
-        int passengerBelt();
     }
 
     static final long POLL_WAIT = 10000L, POLL_CHECK = 5000L, POLL_DONE = 30000L, POLL_BROKEN = 60000L;
@@ -74,6 +71,8 @@ final class SeatHeatingAutomatic {
     volatile Outcome result = new Outcome("seat.result.waiting", null);
     volatile double temp = Double.NaN;
     volatile SeatHeatingService.Seat driver, passenger;
+    /** front passenger belt as last read: 1 locked, 0 unlocked, -1 not readable */
+    volatile int belt = -1;
 
     SeatHeatingAutomatic(SeatHeatingService rsi, Host host) {
         this.rsi = rsi;
@@ -90,8 +89,12 @@ final class SeatHeatingAutomatic {
         SeatHeatingService.Seat[] s = rsi.seats();
         driver = s[0];
         passenger = s[1];
+        String p2 = rsi.problem;
+        rsi.problem = "";
+        belt = rsi.passengerBelt();
         String seen = "ignition=" + ign + " outside=" + t + " driver=" + s[0] + " passenger=" + s[1]
-                + (rsi.factoryAuto ? " factory-automatic=yes" : "") + (p1.isEmpty() && rsi.problem.isEmpty() ? "" : " problem=" + p1 + " / " + rsi.problem);
+                + " passengerBelt=" + belt + (belt < 0 ? " (" + rsi.problem + ")" : "")
+                + (rsi.factoryAuto ? " factory-automatic=yes" : "") + (p1.isEmpty() && p2.isEmpty() ? "" : " problem=" + p1 + " / " + p2);
         if (!seen.equals(lastLook)) {
             lastLook = seen;
             host.log(seen);
@@ -236,24 +239,22 @@ final class SeatHeatingAutomatic {
         temp = t;
         double prev = lastTemp;
         lastTemp = t;
-        // Decided once per start: a seat still waiting for its belt is not judged by a later temperature.
-        if (!cold) {
-            if (Double.isNaN(t) || Double.isNaN(prev) || Math.abs(t - prev) > 2) {
-                if (Double.isNaN(t)) {
-                    note(rsi.problem);
-                }
-                if (late) {
-                    finish(new Outcome("seat.result.noTemperature", null), wall, mono);
-                    return POLL_DONE;
-                }
-                return POLL_CHECK;
+        // "cold" is decided once per start: a seat still waiting for its belt is not judged by a later temperature
+        if (!cold && (Double.isNaN(t) || Double.isNaN(prev) || Math.abs(t - prev) > 2)) {
+            if (Double.isNaN(t)) {
+                note(rsi.problem);
             }
-            if (t > c.limit) {
-                finish(new Outcome("seat.result.warm", rounded(t)), wall, mono);
+            if (late) {
+                finish(new Outcome("seat.result.noTemperature", null), wall, mono);
                 return POLL_DONE;
             }
-            cold = true;
+            return POLL_CHECK;
         }
+        if (!cold && t > c.limit) {
+            finish(new Outcome("seat.result.warm", rounded(t)), wall, mono);
+            return POLL_DONE;
+        }
+        cold = true;
         for (int i = 0; i < 2; i++) {
             if (settled[i]) {
                 continue;
@@ -270,7 +271,11 @@ final class SeatHeatingAutomatic {
                 continue;
             }
             if (i == 1 && c.passenger == SeatHeatingPreferences.PASSENGER_BELTED) {
-                int belt = host.passengerBelt();
+                rsi.problem = "";
+                belt = rsi.passengerBelt();
+                if (belt < 0) {
+                    note("passenger belt not readable: " + rsi.problem);
+                }
                 if (belt != 1) {
                     if (late) {
                         settle(i, new Outcome(belt == 0 ? "seat.result.notBelted" : "seat.result.noBelt", null));

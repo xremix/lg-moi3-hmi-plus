@@ -15,6 +15,7 @@ import java.util.Map;
  *   vehicleinformation/vehicleData.keyState                 ignition
  *   vehicleinformation/environments.outsideTemperature      outside temperature
  *   hvac/rows, zones, seats.seatHeatingLevel                seat heating level per front seat
+ *   seating/seats.seatbeltBuckleState                       belt buckle of the front passenger
  * Blocking calls: only from the worker thread.
  */
 final class SeatHeatingService {
@@ -127,9 +128,6 @@ final class SeatHeatingService {
                 continue;
             }
             described++;
-            if (side == 1) {
-                passengerSeat = sid;
-            }
             factoryAuto |= seat.get("seatHeatingIntelligentUsage") != null;
             r[side] = seat(resolve(seat.get("seatHeatingLevel"), "/hvac/valueControls/"));
         }
@@ -140,24 +138,28 @@ final class SeatHeatingService {
         return r;
     }
 
-    private String passengerSeat;
-
     /**
-     * Read-only raw answers in which a passenger belt or occupancy value could appear. Compare the log belted and
-     * unbelted. Vehicle data itself is left out, it identifies the car.
+     * Belt buckle of the right front seat, the one seats() returns second: 1 locked, 0 unlocked, -1 not readable.
+     * Names as in the RSI data of the ICAS3 units; a car without this service or with other values stays at -1.
      */
-    String beltProbe() {
-        StringBuilder found = new StringBuilder();
-        String[] paths = {"/", "/vehicleinformation/", "/hvac/",
-                passengerSeat == null ? null : "/hvac/seats/" + passengerSeat};
-        for (String path : paths) {
-            if (path != null) {
-                StringBuilder out = new StringBuilder();
-                int code = http.call("GET", path, null, out);
-                found.append('\n').append(path).append(" http ").append(code).append(' ').append(cut(out.toString(), 4000));
+    int passengerBelt() {
+        for (Object o : list(get("/seating/seats/?$expand=1"))) {
+            Map<?, ?> seat = first(o);
+            if (seat == null || !"right".equals(seat.get("location")) || !String.valueOf(seat.get("name")).startsWith("row1")) {
+                continue;
             }
+            Map<?, ?> buckle = resolve(seat.get("seatbeltBuckleState"), "/seating/switchIndications/");
+            Object value = buckle == null || restriction(buckle) != null ? null : buckle.get("switchValue");
+            if ("locked".equals(value) || "unlocked".equals(value)) {
+                return "locked".equals(value) ? 1 : 0;
+            }
+            problem = "seatbeltBuckleState " + buckle;
+            return -1;
         }
-        return found.toString();
+        if (problem.isEmpty()) {
+            problem = "no right front seat in seating";
+        }
+        return -1;
     }
 
     /** Fresh state of one seat, null if it does not answer. */

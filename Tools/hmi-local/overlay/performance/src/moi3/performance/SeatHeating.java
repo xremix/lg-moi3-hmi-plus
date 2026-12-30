@@ -79,7 +79,6 @@ final class SeatHeating {
                 try{
                     if(write)preferences.save(file);
                     if(read)current.look();
-                    if(read&&preferences.passenger==SeatHeatingPreferences.PASSENGER_BELTED)probe();
                     if(millis()>=next){
                         long pause=current.step(preferences,millis(),System.currentTimeMillis());
                         next=pause==Long.MAX_VALUE?Long.MAX_VALUE:millis()+pause;
@@ -93,12 +92,6 @@ final class SeatHeating {
             // End of the HMI.
         }catch(RuntimeException|LinkageError failure){System.err.println("[SEAT HEATING] Worker ended: "+failure);}
     }
-    private static String lastProbe="";
-    /** Finding the belt signal: logs what the car offers, only when it differs from the last look. */
-    private static void probe(){
-        String found=service.beltProbe();
-        if(!found.equals(lastProbe)){lastProbe=found;System.err.println("[SEAT HEATING] Belt probe: "+found);}
-    }
     private static long millis(){return System.nanoTime()/1000000L;}
 
     private static final class Host implements SeatHeatingAutomatic.Host {
@@ -106,8 +99,6 @@ final class SeatHeating {
         private final Path drive;
         Host(Path drive){this.drive=drive;}
         public int ignition(){return ignition;}
-        /** No belt source has been verified on a car yet, so "when belted" never switches the seat on. */
-        public int passengerBelt(){return -1;}
         public void log(String text){System.err.println("[SEAT HEATING] "+text);}
         public void mark(long wall){
             if(wall!=0){SeatHeatingPreferences.write(drive,wall+"\n");return;}

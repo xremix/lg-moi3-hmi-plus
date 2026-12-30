@@ -73,7 +73,12 @@ final class SeatHeatingSettings {
     }
     private static String seats(){
         SeatHeatingAutomatic state=SeatHeating.automatic();
-        return TileText.format("seat.seats",level(state==null?null:state.driver),level(state==null?null:state.passenger));
+        return TileText.format("seat.seats",level(state==null?null:state.driver),level(state==null?null:state.passenger)+belt(state));
+    }
+    /** Shown with "when belted", so the page tells whether this vehicle reports the belt at all. */
+    private static String belt(SeatHeatingAutomatic state){
+        if(state==null||SeatHeating.preferences().passenger!=SeatHeatingPreferences.PASSENGER_BELTED)return "";
+        return ", "+TileText.text(state.belt==1?"seat.belted":state.belt==0?"seat.result.notBelted":"seat.result.noBelt");
     }
     private static String level(SeatHeatingService.Seat seat){
         if(seat==null||!seat.known)return TileText.text("seat.unknown");
